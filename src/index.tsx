@@ -1,12 +1,25 @@
 import { Hono } from 'hono'
 import { renderer } from './renderer'
+import api from './routes/api'
 
-const app = new Hono()
+type Bindings = { DB: D1Database }
+
+const app = new Hono<{ Bindings: Bindings }>()
+
+app.route('/api', api)
 
 app.use(renderer)
 
-app.get('/', (c) => {
-  return c.render(<h1>Hello!</h1>)
+app.get('*', (c) => {
+  return c.render(
+    <div class="screen" id="boot-screen" style="display:grid;place-items:center">
+      <div class="aura" />
+      <div style="text-align:center;position:relative;z-index:1">
+        <div class="boot-mark">Estate<span>IQ</span></div>
+        <div class="boot-sub">Loading your homes…</div>
+      </div>
+    </div>,
+  )
 })
 
 export default app
