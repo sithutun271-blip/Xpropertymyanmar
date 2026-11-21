@@ -15,8 +15,9 @@ app.get('*', (c) => {
     <div class="screen" id="boot-screen" style="display:grid;place-items:center">
       <div class="aura" />
       <div style="text-align:center;position:relative;z-index:1">
-        <div class="boot-mark">Estate<span>IQ</span></div>
-        <div class="boot-sub">Loading your homes…</div>
+        <div class="boot-mark">Xproperty<span>Hub</span></div>
+        <div class="boot-sub">မန္တလေး မြေကွက် များ ရှာဖွေနေသည်…</div>
+        <div class="boot-orb" />
       </div>
     </div>,
   )

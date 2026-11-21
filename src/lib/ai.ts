@@ -1,9 +1,10 @@
 import type { Property } from './types'
 
 /* ------------------------------------------------------------------
-   Deterministic natural-language property search.
-   Parses an English prompt into structured criteria, scores every
-   listing and explains the match — no external model required.
+   XpropertyHub — deterministic edge AI.
+   Natural-language search over Myanmar listings, parcel-aware
+   valuation and photo-based maintenance triage. No external model,
+   no per-request cost, fully deterministic.
    ------------------------------------------------------------------ */
 
 export type Criteria = {
@@ -13,73 +14,126 @@ export type Criteria = {
   baths?: number
   maxPrice?: number
   minPrice?: number
-  cities: string[]
+  townships: string[]
   amenities: string[]
   keywords: string[]
   wantsPool: boolean
   wantsLuxury: boolean
   wantsFamily: boolean
   wantsCheap: boolean
+  wantsLand: boolean
+  wantsFractional: boolean
 }
 
-const CITY_ALIASES: Record<string, string[]> = {
-  'new york': ['new york', 'manhattan', 'brooklyn', 'nyc', 'ny'],
-  'san jose': ['san jose', 'bay area', 'silicon valley', 'cupertino', 'palo alto'],
-  'los angeles': ['los angeles', 'beverly hills', 'hollywood', 'la'],
-  'sydney': ['sydney', 'nsw', 'bondi'],
-  'melbourne': ['melbourne', 'vic'],
-  'brisbane': ['brisbane', 'queensland', 'qld'],
-  'geelong': ['geelong'],
-  'ballarat': ['ballarat'],
-  'ubud': ['ubud', 'bali'],
-  'jakarta': ['jakarta'],
-  'saint laurent': ['saint laurent', 'france', 'cote d azur', 'riviera'],
+const TOWNSHIPS = [
+  'Chanayethazan',
+  'Mahaaungmyay',
+  'Pyigyidagun',
+  'Aungmyaythazan',
+  'Chanmyathazi',
+  'Amarapura',
+  'Pyin Oo Lwin',
+  'Sagaing',
+]
+
+const TOWNSHIP_ALIASES: Record<string, string[]> = {
+  Chanayethazan: ['chanayethazan', 'chan aye thazan', 'palace', 'moat', 'downtown mandalay', '26th'],
+  Mahaaungmyay: ['mahaaungmyay', 'maha aung myay', '78th', '79th'],
+  Pyigyidagun: ['pyigyidagun', 'pyi gyi dagun', 'myoma'],
+  Aungmyaythazan: ['aungmyaythazan', 'aung myay thazan', '35th'],
+  Chanmyathazi: ['chanmyathazi', 'chan mya thazi', 'chanmya'],
+  Amarapura: ['amarapura', 'u bein', 'myitnge'],
+  'Pyin Oo Lwin': ['pyin oo lwin', 'pyinoolwin', 'maymyo', 'colonial quarter', 'hill station'],
+  Sagaing: ['sagaing', 'hillside'],
+}
+
+const MYANMAR_TOWNSHIP_MM: Record<string, string> = {
+  'ချမ်းအေးသာစံ': 'Chanayethazan',
+  'မဟာအောင်မြေ': 'Mahaaungmyay',
+  'ပြည်ကြီးတံခွန်': 'Pyigyidagun',
+  'အောင်မြေသာစံ': 'Aungmyaythazan',
+  'ချမ်းမြသာစည်': 'Chanmyathazi',
+  'အမရပူရ': 'Amarapura',
+  'ပြင်ဦးလွင်': 'Pyin Oo Lwin',
+  'စစ်ကိုင်း': 'Sagaing',
 }
 
 const KIND_WORDS: Record<string, string[]> = {
-  villa: ['villa', 'mansion', 'estate'],
-  house: ['house', 'home', 'residence', 'townhouse', 'bungalow'],
-  apartment: ['apartment', 'flat', 'condo', 'loft', 'studio'],
-  land: ['land', 'plot', 'lot'],
-  commercial: ['commercial', 'office', 'shop', 'retail'],
+  villa: ['villa', 'mansion', 'heritage', 'colonial', 'bungalow'],
+  house: ['house', 'home', 'residence', 'townhouse', 'compound'],
+  apartment: ['apartment', 'flat', 'condo', 'condominium', 'penthouse', 'unit'],
+  land: ['land', 'plot', 'parcel', 'acre', 'farmland', 'lot'],
+  commercial: ['commercial', 'shophouse', 'shop', 'office', 'retail', 'industrial'],
 }
 
 const AMENITY_WORDS: Record<string, string[]> = {
   pool: ['pool', 'swimming'],
   parking: ['parking', 'garage', 'carport'],
-  garden: ['garden', 'yard', 'lawn', 'courtyard'],
-  view: ['view', 'sea view', 'ocean', 'waterfront', 'hilltop'],
+  garden: ['garden', 'yard', 'lawn', 'courtyard', 'compound'],
+  view: ['view', 'river view', 'moat view', 'sea view', 'hill view'],
   gym: ['gym', 'fitness'],
-  wifi: ['wifi', 'internet'],
+  lift: ['lift', 'elevator'],
+  backup: ['backup power', 'generator', 'solar'],
+}
+
+/* ---------- Myanmar money parsing ----------
+   Handles: "500 M", "500 million", "500 သိန်း", "330 သိန်း", "1.2 B",
+   "800000", "under 400M", "below 3 lakh" (rare), and MMK prefixes. */
+const MYANMAR_UNITS: Record<string, number> = {
+  သိန်း: 100_000,
+  သိန်း: 100_000,
+  ကျပ်: 1,
+  သန်း: 1_000_000,
+}
+void MYANMAR_UNITS
+
+export const parseAmount = (raw: string, unit?: string): number => {
+  const n = Number(String(raw).replace(/,/g, ''))
+  if (!Number.isFinite(n)) return 0
+  const u = (unit ?? '').toLowerCase()
+  if (u === 'k' || u === 'thousand') return n * 1_000
+  if (u === 'lakh') return n * 100_000
+  if (u === 'm' || u === 'million' || u === 'သန်း') return n * 1_000_000
+  if (u === 'b' || u === 'billion') return n * 1_000_000_000
+  // "သိန်း" means one hundred thousand kyat
+  if (u === 'သိန်း') return n * 100_000
+  return n
 }
 
 export const parseCriteria = (raw: string): Criteria => {
-  const q = ` ${raw.toLowerCase().replace(/[^a-z0-9$. ]/g, ' ')} `
+  const lower = raw.toLowerCase()
+  const q = ` ${lower.replace(/[^a-z0-9$.သိန်းသန်းကျပ် ]/g, ' ')} `
   const has = (w: string) => q.includes(` ${w} `) || q.includes(`${w} `)
+
   const c: Criteria = {
     kinds: [],
-    cities: [],
+    townships: [],
     amenities: [],
     keywords: [],
     wantsPool: false,
     wantsLuxury: false,
     wantsFamily: false,
     wantsCheap: false,
+    wantsLand: false,
+    wantsFractional: false,
   }
 
-  if (/\brent|rental|lease|monthly|per month\b/.test(q)) c.purpose = 'rent'
-  if (/\bbuy|purchase|buying|sale|for sale|own\b/.test(q)) c.purpose = 'buy'
+  if (/\brent|rental|lease|monthly|per month|အငှား/.test(q)) c.purpose = 'rent'
+  if (/\bbuy|purchase|buying|sale|for sale|own|ဝယ်/.test(q)) c.purpose = 'buy'
 
   for (const [kind, words] of Object.entries(KIND_WORDS)) {
-    if (words.some((w) => has(w))) c.kinds.push(kind)
+    if (words.some((w) => has(w) || lower.includes(w))) c.kinds.push(kind)
   }
 
-  for (const [city, words] of Object.entries(CITY_ALIASES)) {
-    if (words.some((w) => q.includes(w))) c.cities.push(city)
+  for (const town of TOWNSHIPS) {
+    if (TOWNSHIP_ALIASES[town]?.some((w) => lower.includes(w))) c.townships.push(town)
+  }
+  for (const [mm, en] of Object.entries(MYANMAR_TOWNSHIP_MM)) {
+    if (raw.includes(mm)) c.townships.push(en)
   }
 
   for (const [amenity, words] of Object.entries(AMENITY_WORDS)) {
-    if (words.some((w) => has(w) || q.includes(`${w}s `))) {
+    if (words.some((w) => has(w) || lower.includes(w))) {
       c.amenities.push(amenity)
       if (amenity === 'pool') c.wantsPool = true
     }
@@ -92,32 +146,32 @@ export const parseCriteria = (raw: string): Criteria => {
   const baths = q.match(/(\d+(?:\.\d+)?)\s*(?:\+)?\s*(?:bath|baths|bathroom|bathrooms)\b/)
   if (baths) c.baths = Number(baths[1])
 
-  // money: "under 500k", "$2.8m", "below 2500", "2 million"
-  const money = (val: string, unit?: string) => {
-    const n = Number(val.replace(/,/g, ''))
-    if (!unit) return n
-    const u = unit.toLowerCase()
-    if (u === 'k') return n * 1_000
-    if (u === 'm') return n * 1_000_000
-    if (u === 'b') return n * 1_000_000_000
-    return n
+  const underRe =
+    /(?:under|below|less than|up to|max|budget of|max budget|အောက်)\s*\$?\s*(\d[\d,.]*)\s*(k|m|b|million|thousand|billion|သိန်း|သန်း)?/
+  const overRe = /(?:over|above|more than|from|အထက်)\s*\$?\s*(\d[\d,.]*)\s*(k|m|b|million|thousand|billion|သိန်း|သန်း)?/
+
+  const u1 = raw.toLowerCase().match(underRe)
+  if (u1) c.maxPrice = parseAmount(u1[1], u1[2])
+  const o1 = raw.toLowerCase().match(overRe)
+  if (o1) c.minPrice = parseAmount(o1[1], o1[2])
+
+  // Bare "MMK 500 M" / "500 သိန်း" style amounts
+  if (!c.maxPrice) {
+    const bare = raw.match(/(\d[\d,.]*)\s*(သိန်း|သန်း)/)
+    if (bare) c.maxPrice = parseAmount(bare[1], bare[2])
   }
-  const at = q.match(/(\d[\d,.]*)\s*(k|m|b|million|thousand)?/)
-  const underRe = /(?:under|below|less than|up to|max|budget of|max budget)\s*\$?\s*(\d[\d,.]*)\s*(k|m|b|million|thousand)?/
-  const overRe = /(?:over|above|more than|from)\s*\$?\s*(\d[\d,.]*)\s*(k|m|b|million|thousand)?/
-  const u1 = q.match(underRe)
-  if (u1) c.maxPrice = money(u1[1], u1[2])
-  const o1 = q.match(overRe)
-  if (o1) c.minPrice = money(o1[1], o1[2])
+  if (!c.maxPrice && /cheap|budget|affordable|ဈေးချို/.test(lower)) {
+    const anyMoney = raw.match(/(\d[\d,.]*)\s*(k|m|b|million|thousand|သိန်း|သန်း)/i)
+    if (anyMoney) c.maxPrice = parseAmount(anyMoney[1], anyMoney[2].toLowerCase())
+  }
 
-  // A bare money token plus a rent/buy hint also implies a ceiling
-  if (!c.maxPrice && at && /cheap|budget|affordable/.test(q)) c.maxPrice = money(at[1], at[2])
+  if (/luxur|premium|high end|exclusive|villa|mansion|heritage/.test(lower)) c.wantsLuxury = true
+  if (/family|kids|children|school|spacious/.test(lower)) c.wantsFamily = true
+  if (/cheap|affordable|budget|low cost|value|ဈေးချို/.test(lower)) c.wantsCheap = true
+  if (/land|plot|parcel|acre|မြေ/.test(lower)) c.wantsLand = true
+  if (/fractional|share|part ownership|အစုရှယ်ယာ/.test(lower)) c.wantsFractional = true
 
-  if (/luxur|premium|high end|exclusive|villa|mansion/.test(q)) c.wantsLuxury = true
-  if (/family|kids|children|school|spacious/.test(q)) c.wantsFamily = true
-  if (/cheap|affordable|budget|low cost|value/.test(q)) c.wantsCheap = true
-
-  c.keywords = q
+  c.keywords = lower
     .split(/\s+/)
     .map((w) => w.trim())
     .filter((w) => w.length > 3 && !/^\d/.test(w) && !STOP.has(w))
@@ -131,6 +185,7 @@ const STOP = new Set([
   'house', 'villa', 'apartment', 'home', 'rent', 'rental', 'buy', 'sale', 'bed', 'beds',
   'bath', 'baths', 'room', 'rooms', 'bedroom', 'bedrooms', 'pool', 'parking', 'garage',
   'garden', 'view', 'area', 'price', 'budget', 'place', 'property', 'listings', 'listing',
+  'million', 'kyat', 'mmk', 'billion', 'thousand', 'mandalay', 'township',
 ])
 
 const median = (xs: number[]) => {
@@ -139,11 +194,7 @@ const median = (xs: number[]) => {
   return s[Math.floor(s.length / 2)]
 }
 
-export type Scored = {
-  property: Property
-  score: number
-  reasons: string[]
-}
+export type Scored = { property: Property; score: number; reasons: string[] }
 
 export const rankProperties = (all: Property[], c: Criteria): Scored[] => {
   const pool = all.filter((p) => (c.purpose ? p.purpose === c.purpose : true))
@@ -163,9 +214,9 @@ export const rankProperties = (all: Property[], c: Criteria): Scored[] => {
       score += 22
       reasons.push(`${p.kind[0].toUpperCase()}${p.kind.slice(1)} matched`)
     }
-    if (c.cities.length && c.cities.some((city) => p.city.toLowerCase().includes(city))) {
+    if (c.townships.length && p.township && c.townships.includes(p.township)) {
       score += 30
-      reasons.push(`In ${p.city}`)
+      reasons.push(`In ${p.township}`)
     }
     if (c.beds !== undefined) {
       if (p.beds >= c.beds) {
@@ -199,56 +250,65 @@ export const rankProperties = (all: Property[], c: Criteria): Scored[] => {
       if (amenity === 'pool') continue
       if (p.amenities.some((a) => a.toLowerCase().includes(amenity))) score += 8
     }
+    if (c.wantsFractional && p.fractional_units_total) {
+      score += 20
+      reasons.push('Fractional available')
+    }
     if (c.wantsLuxury) score += (p.price / medianPrice) * 8
     if (c.wantsCheap) score -= (p.price / medianPrice) * 10
     if (c.wantsFamily && p.beds >= 3) {
       score += 10
       reasons.push('Family-sized')
     }
+    if (p.verify_status === 'verified') score += 6
     score += p.rating * 2
     score += (p.area_sqft / maxArea) * 8
     if (p.featured) score += 5
+    if (p.roi_percent) score += Math.min(10, p.roi_percent)
+
     if (c.keywords.length) {
-      const hay = `${p.title} ${p.headline ?? ''} ${p.description ?? ''} ${p.city} ${p.address} ${p.amenities.join(' ')}`.toLowerCase()
+      const hay = `${p.title} ${p.title_mm ?? ''} ${p.headline ?? ''} ${p.description ?? ''} ${p.township ?? ''} ${p.address} ${p.amenities.join(' ')}`.toLowerCase()
       const hits = c.keywords.filter((k) => hay.includes(k))
       if (hits.length) {
         score += hits.length * 5
         if (hits.length > 1) reasons.push(`Matches "${hits.slice(0, 2).join('", "')}"`)
       }
     }
-    if (!reasons.length) reasons.push(`${p.city} · ${p.beds} bed`)
+    if (!reasons.length) reasons.push(`${p.township ?? p.city} · ${p.beds} bed`)
     return { property: p, score: Math.max(1, Math.round(score)), reasons: reasons.slice(0, 3) }
   })
 
   return scored.sort((a, b) => b.score - a.score)
 }
 
+const fmtMMK = (n: number) => {
+  if (n >= 1_000_000_000) return `MMK ${(n / 1_000_000_000).toFixed(2).replace(/\.00$/, '')} B`
+  if (n >= 1_000_000) return `MMK ${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')} M`
+  if (n >= 1_000) return `MMK ${Math.round(n / 1_000)} K`
+  return `MMK ${n}`
+}
+
 export const buildAnswer = (raw: string, c: Criteria, results: Scored[]) => {
   if (!results.length) {
-    return `I couldn't find a match for "${raw.trim()}". Try widening the budget, or ask for a different city.`
+    return `I couldn't find a match for "${raw.trim()}" in the current inventory. Try widening the budget or naming a different township — Chanayethazan, Mahaaungmyay, Pyigyidagun, Aungmyaythazan, Chanmyathazi, Amarapura, Pyin Oo Lwin or Sagaing.`
   }
   const top = results[0]
   const p = top.property
-  const money = (n: number) =>
-    p.purpose === 'rent'
-      ? `$${n.toLocaleString()}`
-      : n >= 1_000_000
-        ? `$${(n / 1_000_000).toFixed(2).replace(/\.00$/, '')}M`
-        : `$${Math.round(n / 1000)}k`
-
   const bits: string[] = []
-  if (c.cities.length) bits.push(`in ${p.city}`)
-  if (c.beds !== undefined) bits.push(`with ${p.beds}+ beds`)
-  if (c.maxPrice) bits.push(`under ${money(c.maxPrice)}`)
+  if (c.townships.length) bits.push(`in ${p.township ?? p.city}`)
+  if (c.beds !== undefined) bits.push(`with ${c.beds}+ beds`)
+  if (c.maxPrice) bits.push(`under ${fmtMMK(c.maxPrice)}`)
   if (c.wantsPool) bits.push('with a pool')
 
   const lead = bits.length ? `Here's what I found ${bits.join(' ')}.` : 'Here are the closest matches I found.'
-  const why = top.reasons.join(' · ')
-  return `${lead} ${p.title} in ${p.city} is the strongest fit — ${money(p.price)}${p.purpose === 'rent' ? '/month' : ''}, ${p.beds} bed, ${p.baths} bath, ${p.area_sqft.toLocaleString()} sqft. ${why}.`
+  const price = p.price_unit === 'month' ? `${fmtMMK(p.price)}/month` : fmtMMK(p.price)
+  const spec = p.kind === 'land'
+    ? `${(p.land_acres ?? 0).toFixed(2)} acres`
+    : `${p.beds} bed, ${p.baths} bath, ${p.area_sqft.toLocaleString()} sqft`
+  return `${lead} ${p.title} in ${p.township ?? p.city} is the strongest fit — ${price}, ${spec}. ${top.reasons.join(' · ')}.`
 }
 
 /* ---------------- Valuation ---------------- */
-
 export type Valuation = {
   estimate: number
   low: number
@@ -258,41 +318,54 @@ export type Valuation = {
 }
 
 export const valuate = (p: Property, all: Property[]): Valuation => {
-  const peers = all.filter((x) => x.purpose === p.purpose && x.city === p.city && x.id !== p.id)
-  const basis = peers.length ? peers : all.filter((x) => x.purpose === p.purpose && x.id !== p.id)
-  const perSqft = basis.length
-    ? basis.reduce((sum, x) => sum + x.price / x.area_sqft, 0) / basis.length
-    : p.price / p.area_sqft
+  const peers = all.filter(
+    (x) => x.purpose === p.purpose && x.kind === p.kind && x.township === p.township && x.id !== p.id,
+  )
+  const near = peers.length ? peers : all.filter((x) => x.purpose === p.purpose && x.id !== p.id)
 
-  let estimate = perSqft * p.area_sqft
+  // Land is priced per acre, everything else per sqft.
+  const perUnit = (x: Property) =>
+    x.kind === 'land' ? x.price / Math.max(x.land_acres ?? 0.01, 0.01) : x.price / Math.max(x.area_sqft, 1)
+  const basis = near.length ? near.reduce((s, x) => s + perUnit(x), 0) / near.length : perUnit(p)
+
+  let estimate =
+    p.kind === 'land' ? basis * Math.max(p.land_acres ?? 0.01, 0.01) : basis * p.area_sqft
+
   const drivers: { label: string; impact: number }[] = []
 
-  const bedAdj = (p.beds - 2) * 0.03
-  estimate *= 1 + bedAdj
-  if (Math.abs(bedAdj) > 0.001) drivers.push({ label: `${p.beds}-bedroom configuration`, impact: bedAdj })
-
+  const bedAdj = p.kind === 'land' ? 0 : (p.beds - 2) * 0.03
+  if (bedAdj) {
+    estimate *= 1 + bedAdj
+    if (Math.abs(bedAdj) > 0.001) drivers.push({ label: `${p.beds}-bedroom configuration`, impact: bedAdj })
+  }
   if (p.amenities.some((a) => /pool/i.test(a))) {
-    estimate *= 1.04
-    drivers.push({ label: 'Private pool', impact: 0.04 })
+    estimate *= 1.05
+    drivers.push({ label: 'Private pool', impact: 0.05 })
   }
   if (p.amenities.some((a) => /garage|parking/i.test(a))) {
     estimate *= 1.015
-    drivers.push({ label: 'Secured parking', impact: 0.015 })
+    drivers.push({ label: 'Covered parking', impact: 0.015 })
   }
-  const age = p.year_built ? new Date().getFullYear() - p.year_built : 8
-  const ageAdj = Math.max(-0.12, 0.04 - age * 0.008)
+  if (p.verify_status === 'verified') {
+    estimate *= 1.03
+    drivers.push({ label: 'Parcel verified', impact: 0.03 })
+  }
+  const age = p.year_built ? 2026 - p.year_built : 8
+  const heritage = p.year_built && p.year_built < 1960
+  const ageAdj = heritage ? 0.06 : Math.max(-0.12, 0.04 - age * 0.008)
   estimate *= 1 + ageAdj
-  drivers.push({ label: p.year_built ? `Built ${p.year_built}` : 'Build age unknown', impact: ageAdj })
+  drivers.push({
+    label: p.year_built ? `Built ${p.year_built}${heritage ? ' (heritage)' : ''}` : 'Build age unknown',
+    impact: ageAdj,
+  })
 
   const ratingAdj = (p.rating - 4.5) * 0.02
   estimate *= 1 + ratingAdj
 
-  // Round relative to the magnitude of the number, so a $2.9k monthly rent
-  // doesn't get snapped to $5k the way a fixed $5,000 step would.
+  // Round to a step that suits the magnitude — MMK bundles are large.
   const roundTo = (v: number) => {
     if (!Number.isFinite(v) || v <= 0) return p.price
-    const magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 2))
-    const step = magnitude >= 5000 ? 5000 : magnitude >= 500 ? 500 : magnitude >= 100 ? 100 : 10
+    const step = v >= 1_000_000_000 ? 10_000_000 : v >= 100_000_000 ? 5_000_000 : v >= 10_000_000 ? 1_000_000 : v >= 1_000_000 ? 500_000 : 50_000
     return Math.round(v / step) * step
   }
 
@@ -309,8 +382,8 @@ export const valuate = (p: Property, all: Property[]): Valuation => {
 }
 
 /* ---------------- Photo issue analysis ----------------
-   Rule-based classifier over an uploaded image's dominant colour
-   profile + user note. Deterministic, runs at the edge. */
+   Rule-based maintenance classifier over the user's note.
+   Deterministic, runs at the edge, no model call. */
 
 export type PhotoAnalysis = {
   issue: string
@@ -331,51 +404,52 @@ export const analysePhoto = (note: string, hasPhoto: boolean): PhotoAnalysis => 
 
   const issue = pick<string>(
     [
-      [/leak|drip|water coming|spray|seeping/, 'Water leakage'],
-      [/tap|faucet|sprayer/, 'Faulty tap / sprayer'],
-      [/clog|block|drain|smell from drain/, 'Blocked drain'],
-      [/toilet|flush|cistern/, 'Toilet fault'],
-      [/no hot water|boiler|heater|water heater/, 'Hot water failure'],
-      [/socket|outlet|electr|power|breaker|trip|light/, 'Electrical fault'],
-      [/mould|mold|damp|humidity|condensation/, 'Damp / mould growth'],
-      [/crack|ceiling|wall|plaster|tile/, 'Structural crack'],
-      [/paint|peel|stain/, 'Paint / surface damage'],
-      [/air con|aircon|hvac|cooling|ac unit/, 'Air conditioning fault'],
-      [/window|door|lock|hinge|handle/, 'Door / window fault'],
-      [/furniture|sofa|chair|bed|wardrobe/, 'Furniture damage'],
+      [/leak|drip|water coming|spray|seeping|ယိုစိမ့်/, 'Water leakage'],
+      [/tap|faucet|sprayer|ဘုံပိုင်/, 'Faulty tap / sprayer'],
+      [/clog|block|drain|smell from drain|ပိတ်/, 'Blocked drain'],
+      [/toilet|flush|cistern|အိမ်သာ/, 'Toilet fault'],
+      [/no hot water|boiler|heater|water heater|ရေပူ/, 'Hot water failure'],
+      [/socket|outlet|electr|power|breaker|trip|light|မီး/, 'Electrical fault'],
+      [/mould|mold|damp|humidity|condensation|မှို/, 'Damp / mould growth'],
+      [/crack|ceiling|wall|plaster|tile|အက်ကွဲ/, 'Structural crack'],
+      [/paint|peel|stain|ဆေး/, 'Paint / surface damage'],
+      [/air con|aircon|hvac|cooling|ac unit|အဲယားကွန်/, 'Air conditioning fault'],
+      [/window|door|lock|hinge|handle|တံခါး/, 'Door / window fault'],
+      [/termite|timber|wood rot|ပိုးကောင်/, 'Termite / timber damage'],
     ],
     'General maintenance issue',
   )
 
   const category = pick<string>(
     [
-      [/leak|tap|faucet|pipe|drain|toilet|water|boiler|plumb|sink/, 'Plumbing'],
-      [/socket|outlet|electr|power|breaker|light|wire/, 'Electrical'],
-      [/air con|aircon|hvac|cooling|heater|ac unit/, 'HVAC'],
-      [/crack|ceiling|wall|roof|floor|tile|structur/, 'Structural'],
-      [/paint|peel|stain|mould|mold|damp/, 'Cosmetic'],
-      [/window|door|lock|furniture|sofa|appliance/, 'Fixtures & fittings'],
+      [/termite|timber|wood rot|ပိုးကောင်/, 'Pest control'],
+      [/leak|tap|faucet|pipe|drain|toilet|water|boiler|plumb|sink|ယိုစိမ့်|ဘုံပိုင်/, 'Plumbing'],
+      [/socket|outlet|electr|power|breaker|light|wire|မီး/, 'Electrical'],
+      [/air con|aircon|hvac|cooling|heater|ac unit|အဲယားကွန်/, 'HVAC'],
+      [/crack|ceiling|wall|roof|floor|tile|structur|အက်ကွဲ/, 'Structural'],
+      [/paint|peel|stain|mould|mold|damp|ဆေး|မှို/, 'Cosmetic'],
+      [/window|door|lock|furniture|sofa|appliance|တံခါး/, 'Fixtures & fittings'],
     ],
     'General',
   )
 
   const location = pick<string>(
     [
-      [/bath|shower|toilet|ensuite/, 'Bathroom'],
-      [/kitchen|sink|cook|oven|fridge/, 'Kitchen'],
-      [/bedroom|bed room/, 'Bedroom'],
-      [/living|lounge|sofa/, 'Living room'],
-      [/balcon|terrace|patio|garden|yard|outdoor/, 'Outdoor area'],
-      [/garage|parking|car park/, 'Garage'],
-      [/hall|corridor|entrance|stairs/, 'Hallway'],
+      [/bath|shower|toilet|ensuite|ရေချိုး/, 'Bathroom'],
+      [/kitchen|sink|cook|oven|fridge|မီးဖိုချောင်/, 'Kitchen'],
+      [/bedroom|bed room|အိပ်ခန်း/, 'Bedroom'],
+      [/living|lounge|sofa|ဧည့်ခန်း/, 'Living room'],
+      [/balcon|terrace|patio|garden|yard|outdoor|ဝရန်တာ/, 'Outdoor area'],
+      [/garage|parking|car park|ကားပါကင်/, 'Garage'],
+      [/hall|corridor|entrance|stairs|လှေကား/, 'Hallway'],
     ],
     'Bathroom',
   )
 
   const priority = pick<PhotoAnalysis['priority']>(
     [
-      [/leak|flood|burst|sparking|smoke|gas|no power|total/, 'urgent'],
-      [/broken|crack|mould|mold|not working|fail|seep/, 'high'],
+      [/leak|flood|burst|sparking|smoke|gas|no power|total|termite/, 'urgent'],
+      [/broken|crack|mould|mold|not working|fail|seep|rot/, 'high'],
       [/paint|peel|stain|noise|slow|stuck/, 'low'],
     ],
     'medium',
@@ -390,6 +464,7 @@ export const analysePhoto = (note: string, hasPhoto: boolean): PhotoAnalysis => 
     Structural: ['Photograph and document', 'Avoid the area if unsafe', 'Inspection within 48h'],
     Cosmetic: ['Document with photos', 'Schedule a cosmetic fix', 'No urgency'],
     'Fixtures & fittings': ['Note the part number', 'Handyman visit', 'Temporary fix if safe'],
+    'Pest control': ['Do not disturb the area', 'Book a licensed termite inspection', 'Check adjoining timber'],
     General: ['Add a note for the technician', 'Attach a second photo', 'Review within 24h'],
   }
 

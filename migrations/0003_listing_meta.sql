@@ -1,0 +1,26 @@
+-- Listing wizard metadata (12-step new-listing flow)
+ALTER TABLE properties ADD COLUMN category TEXT;
+ALTER TABLE properties ADD COLUMN listing_as TEXT DEFAULT 'owner';
+ALTER TABLE properties ADD COLUMN condition TEXT;
+ALTER TABLE properties ADD COLUMN visibility TEXT DEFAULT 'exact';
+ALTER TABLE properties ADD COLUMN street TEXT;
+ALTER TABLE properties ADD COLUMN building TEXT;
+ALTER TABLE properties ADD COLUMN currency TEXT DEFAULT 'MMK';
+ALTER TABLE properties ADD COLUMN negotiable INTEGER DEFAULT 1;
+ALTER TABLE properties ADD COLUMN front_width_ft REAL;
+ALTER TABLE properties ADD COLUMN length_ft REAL;
+ALTER TABLE properties ADD COLUMN land_shape TEXT;
+ALTER TABLE properties ADD COLUMN road_access INTEGER DEFAULT 1;
+ALTER TABLE properties ADD COLUMN road_width_ft REAL;
+ALTER TABLE properties ADD COLUMN land_class TEXT;
+ALTER TABLE properties ADD COLUMN land_rights TEXT;
+ALTER TABLE properties ADD COLUMN permitted_use TEXT;
+ALTER TABLE properties ADD COLUMN video_url TEXT;
+ALTER TABLE properties ADD COLUMN tour_url TEXT;
+ALTER TABLE properties ADD COLUMN floor_plan TEXT;
+ALTER TABLE properties ADD COLUMN features TEXT DEFAULT '[]';
+ALTER TABLE properties ADD COLUMN documents TEXT DEFAULT '[]';
+ALTER TABLE properties ADD COLUMN contact_name TEXT;
+ALTER TABLE properties ADD COLUMN contact_phone TEXT;
+ALTER TABLE properties ADD COLUMN completeness INTEGER DEFAULT 0;
+ALTER TABLE properties ADD COLUMN listed_at TEXT;

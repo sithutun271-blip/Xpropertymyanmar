@@ -1,28 +1,33 @@
 /* ==========================================================
-   EstateIQ — router & global event wiring
+   XpropertyHub Myanmar — router & global event wiring
    ========================================================== */
-import { state, api, go, back, toast, el, qsa, closeSheet } from './core.js'
-import { onboarding, login, home, bindHome, bindLogin, bootstrapData, openCityPicker } from './screens-home.js'
-import { explore, bindExplore, propertyDetail, bindPropertyDetail, openScheduleSheet, openContactSheet, openValueSheet } from './screens-explore.js'
-import { saved, bindSaved, openTourStatus } from './screens-saved.js'
+import { state, api, go, back, toast, el, closeSheet } from './core.js'
+import { onboarding, login, bindLogin, bootstrapData } from './screens-home.js'
+import {
+  explore, bindExplore, propertyDetail, bindPropertyDetail,
+  openScheduleSheet, openContactSheet, openValueSheet, openFilterSheet, openReportSheet,
+} from './screens-explore.js'
+import { registry, bindRegistry } from './screens-registry.js'
+import { feed, bindFeed } from './screens-feed.js'
+import { tours, bindTours } from './screens-tours.js'
+import { directory, bindDirectory } from './screens-directory.js'
+import { verifications, bindVerifications } from './screens-verifications.js'
 import { aiScreen, bindAi, openPhotoAnalysis } from './screens-ai.js'
-import { profile, bindProfile, openAgentProfile } from './screens-profile.js'
+import {
+  dashboard, bindDashboard, registerSchedule, openTourStatus,
+  openCancelTour, openComparePicker, openCompare, saved, bindSaved,
+} from './screens-dashboard.js'
+import { queries, bindQueries, chatScreen, bindChat } from './screens-queries.js'
+import { newListing, bindNewListing } from './screens-newlisting.js'
 
 const app = el('app')
-let currentQuery = ''
 
-const SCREENS = {
-  onboarding: { render: (p) => onboarding(p?.index ?? 0), bind: bindOnboarding, nav: false },
-  login: { render: (p) => login(p?.mode ?? 'signin'), bind: bindLogin, nav: false },
-  signup: { render: () => login('signup'), bind: bindLogin, nav: false },
-  home: { render: home, bind: bindHome, nav: true, tab: 'home' },
-  explore: { render: explore, bind: bindExplore, nav: true, tab: 'explore' },
-  saved: { render: saved, bind: bindSaved, nav: true, tab: 'saved' },
-  ai: { render: aiScreen, bind: bindAi, nav: false },
-  profile: { render: profile, bind: bindProfile, nav: true, tab: 'profile' },
-}
+/* the tour-status stepper lives in the dashboard but the schedule sheet
+   lives in explore — wire them without a circular import */
+registerSchedule(openScheduleSheet)
 
-function bindOnboarding(root) {
+/* ---------------- onboarding ---------------- */
+const bindOnboarding = (root) => {
   root.querySelector('[data-onboard-next]')?.addEventListener('click', () => {
     const cur = Number(state.onboardIndex ?? 0)
     if (cur >= 2) {
@@ -31,45 +36,69 @@ function bindOnboarding(root) {
       go('login')
     } else {
       state.onboardIndex = cur + 1
-      render({ replace: true })
+      render()
     }
   })
 }
 
+/* ---------------- screen registry ---------------- */
+const SCREENS = {
+  onboarding: { render: (p) => onboarding(p?.index ?? 0), bind: bindOnboarding },
+  login: { render: (p) => login(p?.mode ?? 'signin'), bind: bindLogin },
+  signup: { render: () => login('signup'), bind: bindLogin },
+
+  explore: { render: explore, bind: bindExplore, tab: 'explore' },
+  feed: { render: feed, bind: bindFeed, tab: 'feed' },
+  tours: { render: tours, bind: bindTours, tab: 'tours' },
+  directory: { render: directory, bind: bindDirectory, tab: 'directory' },
+  verifications: { render: verifications, bind: bindVerifications, tab: 'verifications' },
+  ai: { render: aiScreen, bind: bindAi, tab: 'ai' },
+  dashboard: { render: dashboard, bind: bindDashboard, tab: 'dashboard' },
+  queries: { render: queries, bind: bindQueries, tab: 'queries' },
+  newlisting: { render: newListing, bind: bindNewListing, tab: 'newlisting' },
+  registry: { render: (p) => registry(p ?? {}), bind: bindRegistry, tab: 'verifications' },
+
+  saved: { render: saved, bind: bindSaved, tab: 'dashboard' },
+  detail: { render: (p) => propertyDetail(p.slug), bind: (root, p) => bindPropertyDetail(root, p.slug) },
+  chat: {
+    render: (p) => chatScreen(p.thread, p.messages ?? []),
+    bind: (root, p) => bindChat(root, p.thread, p.messages ?? []),
+  },
+}
+
+const TABS = new Set(['explore', 'feed', 'tours', 'directory', 'verifications', 'ai', 'dashboard', 'queries', 'newlisting'])
+
+/* ---------------- render ---------------- */
 const render = async (opts = {}) => {
-  const { name, params } = state.route
+  const { name, params = {} } = state.route
+  const screen = SCREENS[name] ?? SCREENS.explore
+
   const scrollEl = app.querySelector('.screen')
   const prevScroll = scrollEl?.scrollTop ?? 0
   const prevName = app.dataset.route
 
   let html = ''
   try {
-    if (name === 'detail') {
-      html = await propertyDetail(params.slug)
-    } else {
-      const screen = SCREENS[name] ?? SCREENS.home
-      html = screen.render(params)
-    }
+    html = await screen.render(params)
   } catch (ex) {
+    console.error('render failed', ex)
     html = `<div class="screen"><div class="page" style="padding-top:80px;text-align:center">
       <div class="h2">Something went wrong</div>
       <p class="tiny" style="margin:10px 0 18px">${ex.message}</p>
-      <button class="btn btn-primary btn-sm" data-nav="home">Back to home</button>
+      <button class="btn btn-primary btn-sm" data-nav="explore">Back to the map</button>
     </div></div>`
   }
 
   app.innerHTML = html
   app.dataset.route = name
+  if (TABS.has(name)) state.lastTab = name
 
-  const root = app
-  const binders = { onboarding: bindOnboarding, login: bindLogin, signup: bindLogin, home: bindHome, explore: bindExplore, saved: bindSaved, ai: bindAi, profile: bindProfile }
   try {
-    if (name === 'detail') bindPropertyDetail(root, params.slug)
-    else binders[name]?.(root)
+    screen.bind?.(app, params)
   } catch (ex) {
     console.error('bind failed', ex)
   }
-  bindGlobal(root)
+  bindGlobal(app)
 
   const scroller = app.querySelector('.screen')
   if (scroller) {
@@ -77,51 +106,61 @@ const render = async (opts = {}) => {
     else if (opts.scrollBottom) scroller.scrollTop = scroller.scrollHeight
     else scroller.scrollTop = 0
   }
-  if (opts.focusQ) app.querySelector('[data-explore-q]')?.focus()
+  if (opts.focusQ) app.querySelector('[data-map-q]')?.focus()
 }
 
-/* global delegated handlers */
+/* ---------------- global delegated handlers ---------------- */
 const bindGlobal = (root) => {
-  root.querySelectorAll('[data-nav]').forEach((b) =>
+  root.querySelectorAll('[data-nav]').forEach((b) => {
+    if (b.dataset.bound === 'nav') return
+    b.dataset.bound = 'nav'
     b.addEventListener('click', (e) => {
       e.stopPropagation()
       const target = b.dataset.nav
-      if (target === 'ai') openAi({})
+      if (target === 'ai') openAi()
+      else if (target === 'saved') go('saved')
       else go(target)
-    }),
-  )
-  root.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => back()))
+    })
+  })
+
+  root.querySelectorAll('[data-back]').forEach((b) => {
+    if (b.dataset.bound === 'back') return
+    b.dataset.bound = 'back'
+    b.addEventListener('click', () => back())
+  })
+
   root.querySelectorAll('[data-slug]').forEach((b) => {
-    if (b.tagName === 'BUTTON' || b.getAttribute('role') === 'button')
+    if (b.dataset.bound === 'slug') return
+    b.dataset.bound = 'slug'
+    if (b.tagName === 'BUTTON' || b.tagName === 'A' || b.getAttribute('role') === 'button')
       b.addEventListener('click', (e) => {
         if (e.target.closest('[data-save]')) return
+        e.preventDefault()
         go('detail', { slug: b.dataset.slug })
       })
   })
-  root.querySelectorAll('[data-save]').forEach((b) =>
+
+  root.querySelectorAll('[data-save]').forEach((b) => {
+    if (b.dataset.bound === 'save') return
+    b.dataset.bound = 'save'
     b.addEventListener('click', async (e) => {
       e.stopPropagation()
       e.preventDefault()
       await toggleSave(b.dataset.save)
-    }),
-  )
-  root.querySelectorAll('[data-tour-status],[data-tour-open]').forEach((b) => {
-    if (b.dataset.bound) return
-    b.dataset.bound = '1'
-    b.addEventListener('click', () => openTourStatus(b.dataset.tourStatus ?? b.dataset.tourOpen))
+    })
   })
-  root.querySelectorAll('[data-agent]').forEach((b) =>
-    b.addEventListener('click', () => openAgentProfile(b.dataset.agent)),
-  )
-  root.querySelectorAll('[data-close-ai]').forEach((b) =>
-    b.addEventListener('click', () => go(state.lastTab ?? 'home')),
-  )
+
+  root.querySelectorAll('[data-filter-open]').forEach((b) => {
+    if (b.dataset.bound === 'filt') return
+    b.dataset.bound = 'filt'
+    b.addEventListener('click', () => openFilterSheet())
+  })
 }
 
 export const toggleSave = async (id) => {
   if (!state.user?.id) {
     go('login')
-    toast('Sign in to save homes', false)
+    toast('Sign in to save parcels', false)
     return
   }
   try {
@@ -137,15 +176,29 @@ export const toggleSave = async (id) => {
 
 /* AI opens as a route so the nav orb feels native */
 const openAi = (params = {}) => {
-  state.lastTab = SCREENS[state.route.name]?.tab ?? 'home'
+  state.lastTab = TABS.has(state.route.name) ? state.route.name : (state.lastTab ?? 'explore')
   if (params.prefill) state.aiPrefill = params.prefill
   go('ai', params)
 }
 
 /* ---------------- events ---------------- */
-document.addEventListener('route', (e) => render(e.detail))
-document.addEventListener('refresh', (e) => render({ keepScroll: true, ...e.detail }))
+document.addEventListener('route', (e) => render(e.detail?.opts ?? {}))
+document.addEventListener('refresh', (e) => render({ keepScroll: true, ...(e.detail ?? {}) }))
 document.addEventListener('open-ai', (e) => openAi(e.detail ?? {}))
+document.addEventListener('go-thread', (e) => {
+  const { thread, messages } = e.detail ?? {}
+  state.route = { name: 'chat', params: { thread, messages } }
+  state.history.push(state.route)
+  render()
+})
+document.addEventListener('open-tour-status', (e) => openTourStatus(e.detail?.id))
+document.addEventListener('open-cancel-tour', (e) => openCancelTour(e.detail?.id))
+document.addEventListener('open-compare-picker', () => openComparePicker())
+document.addEventListener('open-compare', (e) => openCompare(e.detail?.slugs ?? []))
+document.addEventListener('open-schedule', (e) => openScheduleSheet(e.detail?.slug, e.detail?.tour))
+document.addEventListener('open-contact', (e) => openContactSheet(e.detail?.slug))
+document.addEventListener('open-value', (e) => openValueSheet(e.detail?.slug))
+document.addEventListener('open-photo-analysis', () => openPhotoAnalysis())
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeSheet()
 })
@@ -166,33 +219,30 @@ const boot = async () => {
     return
   }
 
-  // deep link: /?p=slug
+  const startTab = state.user?.id ? 'explore' : 'onboarding'
+
+  if (params.get('screen') === 'onboard') {
+    state.history = []
+    go('onboarding', { index: 0 })
+    return
+  }
   if (params.get('p')) {
-    state.history = [{ name: 'home', params: {} }]
+    state.history = [{ name: startTab, params: {} }]
     go('detail', { slug: params.get('p') })
     return
   }
   const tab = params.get('tab')
   if (tab && SCREENS[tab]) {
-    state.history = [{ name: 'home', params: {} }]
+    state.history = [{ name: startTab, params: {} }]
     go(tab)
     return
   }
-  if (params.get('screen') === 'onboard') {
-    go('onboarding', { index: 0 })
-    return
-  }
 
-  if (state.user?.id) {
-    state.history = [{ name: 'home', params: {} }]
-    go('home')
-  } else {
-    state.history = []
-    go('onboarding', { index: 0 })
-  }
+  state.history = []
+  go(startTab)
 }
 
 boot()
 
-/* expose for debugging in console */
-window.__estateiq = { state, go, api }
+/* expose for debugging in the console */
+window.__xpropertyhub = { state, go, api, render }
